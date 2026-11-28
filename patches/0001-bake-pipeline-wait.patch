@@ -1,0 +1,72 @@
+From: Perp <perp@example.invalid>
+Date: Sat, 28 Nov 2026 22:00:00 +0100
+Subject: [PATCH] pipeline: prepare character-bake pipelines early
+
+Derived from ProjectLeonida/mandy d3d12/crates/leonida-gpu/src/pipeline/make.rs
+(GPL-3.0). Marks the character-bake pixel shaders as first-scene producers so
+their host pipelines are queued at creation and waited on with the longer
+screen budget, instead of being built on first use within the default 500 ms
+budget.
+
+This is a candidate fix for the missing skin/faces symptom; it has not been
+verified in-game.
+
+---
+ a/src/draw.rs
+ b/src/pipeline/make.rs
+--- a/src/draw.rs
++++ b/src/draw.rs
+@@
+-const BAKE_PIXEL_SHADERS: [&str; 4] =
++pub(crate) const BAKE_PIXEL_SHADERS: [&str; 4] =
+--- a/src/pipeline/make.rs
++++ b/src/pipeline/make.rs
+@@ struct Pending {
+     screen: bool,
++    scene_input: bool,
+@@
+ fn named(shaders: &[Arc<Shader>], name: &[u8]) -> bool {
+@@
+ }
++
++/// Confirmed first-scene producers. Prepare these at creation even on a cold
++/// launch so cutscene lighting, tiling, and bakes never miss their first frame.
++/// From ProjectLeonida/mandy, GPL-3.0.
++fn scene_input(shaders: &[Arc<Shader>]) -> bool {
++    shaders.iter().any(|s| {
++        matches!(
++            s.hash.as_str(),
++            "970c4fbb3b017c0e"
++                | "068c90badc86f1fd"
++                | "e4a7e088c7780ce8"
++                | "ebe4e53f031f5249"
++                | "2cc4c197ee29e291"
++                | "369cbe906ea72764"
++        ) || crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str())
++    })
++}
+@@ Pending::new
+     let left_out = left_out(&shaders);
++    let scene_input = scene_input(&shaders);
+     Pending {
+         screen,
++        scene_input,
+@@ Pending::new (screen field)
+-        screen: graphics.as_ref().is_some_and(|g| g.screen_pass()),
++        screen: (graphics.as_ref().is_some_and(|g| g.screen_pass())
++            && shaders.iter().all(|s| s.stage != "mesh"))
++            || scene_input,
+@@ early
+ pub(crate) fn early(p: &Arc<Pending>) {
+     if p.left_out.is_some() {
+         return;
+     }
+-    if !p.shaders.is_empty() && super::library::wanted_early(&p.key) {
++    if !p.shaders.is_empty() && (p.scene_input || super::library::wanted_early(&p.key)) {
+         super::library::EARLY.fetch_add(1, Ordering::Relaxed);
+-        start(p, EARLY);
++        start(p, if p.scene_input { REQUESTED } else { EARLY });
+     }
+ }
+-- 
+2.47.1
