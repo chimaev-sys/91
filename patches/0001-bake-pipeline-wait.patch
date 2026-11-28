@@ -1,5 +1,5 @@
 From: Perp <perp@example.invalid>
-Date: Sat, 28 Nov 2026 22:00:00 +0100
+Date: Sat, 28 Nov 2026 22:05:00 +0100
 Subject: [PATCH] pipeline: prepare character-bake pipelines early
 
 Derived from ProjectLeonida/mandy d3d12/crates/leonida-gpu/src/pipeline/make.rs
@@ -8,19 +8,18 @@ their host pipelines are queued at creation and waited on with the longer
 screen budget, instead of being built on first use within the default 500 ms
 budget.
 
-This is a candidate fix for the missing skin/faces symptom; it has not been
-verified in-game.
+Candidate fix for the missing skin/faces symptom; not verified in-game.
 
 ---
- a/src/draw.rs
- b/src/pipeline/make.rs
---- a/src/draw.rs
-+++ b/src/draw.rs
+ a/crates/victory-gpu/src/draw.rs
+ b/crates/victory-gpu/src/pipeline/make.rs
+--- a/crates/victory-gpu/src/draw.rs
++++ b/crates/victory-gpu/src/draw.rs
 @@
 -const BAKE_PIXEL_SHADERS: [&str; 4] =
 +pub(crate) const BAKE_PIXEL_SHADERS: [&str; 4] =
---- a/src/pipeline/make.rs
-+++ b/src/pipeline/make.rs
+--- a/crates/victory-gpu/src/pipeline/make.rs
++++ b/crates/victory-gpu/src/pipeline/make.rs
 @@ struct Pending {
      screen: bool,
 +    scene_input: bool,
@@ -46,21 +45,18 @@ verified in-game.
 +    })
 +}
 @@ Pending::new
-     let left_out = left_out(&shaders);
+     let mut key = blake3::Hasher::new();
+@@
+     key.update(graphics.as_ref().map(|g| g.describe()).unwrap_or_default().as_bytes());
 +    let scene_input = scene_input(&shaders);
      Pending {
-         screen,
-+        scene_input,
-@@ Pending::new (screen field)
 -        screen: graphics.as_ref().is_some_and(|g| g.screen_pass()),
 +        screen: (graphics.as_ref().is_some_and(|g| g.screen_pass())
 +            && shaders.iter().all(|s| s.stage != "mesh"))
 +            || scene_input,
++        scene_input,
 @@ early
  pub(crate) fn early(p: &Arc<Pending>) {
-     if p.left_out.is_some() {
-         return;
-     }
 -    if !p.shaders.is_empty() && super::library::wanted_early(&p.key) {
 +    if !p.shaders.is_empty() && (p.scene_input || super::library::wanted_early(&p.key)) {
          super::library::EARLY.fetch_add(1, Ordering::Relaxed);
